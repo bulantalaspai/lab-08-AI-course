@@ -23,11 +23,15 @@ VERSION = 1
 
 
 class CheckpointError(Exception):
-    """The checkpoint is missing, damaged or of a format version this program does not read."""
+    """A checkpoint cannot be written, or is missing, damaged or of a version this program does not read."""
 
 
 def save(run: Run, path: str | os.PathLike) -> None:
-    """Write ``run`` to ``path`` atomically: the file is either the old one or the new one."""
+    """Write ``run`` to ``path`` atomically: the file is either the old one or the new one.
+
+    Raises:
+        CheckpointError: If the file cannot be written (no such folder, no permission, ...).
+    """
     body = {
         "format": FORMAT, "version": VERSION,
         "fee": run.fee, "seed": run.seed, "days_trained": run.days_trained,
@@ -37,16 +41,19 @@ def save(run: Run, path: str | os.PathLike) -> None:
     }
     text = json.dumps({**body, "sha256": _checksum(body)}, indent=1)
     path = Path(path)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            file.write(text)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    except OSError as exc:
+        raise CheckpointError(f"cannot write checkpoint {path}: {exc.strerror or exc}") from None
 
 
 def load(path: str | os.PathLike) -> Run:
@@ -72,7 +79,7 @@ def load(path: str | os.PathLike) -> Run:
         if checksum != _checksum(data):
             raise ValueError("checksum does not match the content")
         return _run_from(data)
-    except (ValueError, KeyError, TypeError, OverflowError, binascii.Error) as exc:
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError, binascii.Error) as exc:
         raise CheckpointError(f"damaged checkpoint {path}: {exc}") from None
 
 
