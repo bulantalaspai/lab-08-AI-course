@@ -1,10 +1,11 @@
 """Command line entry point, run as ``python -m shoplearn``."""
 
 import argparse
+import json
 import sys
 from collections.abc import Callable
 
-from shoplearn import checkpoint
+from shoplearn import checkpoint, evaluation
 from shoplearn.checkpoint import CheckpointError
 from shoplearn.training import (DEFAULT_ALPHA, DEFAULT_EPSILON, DEFAULT_HALF_LIFE, Run, new_run,
                                 train)
@@ -29,6 +30,7 @@ def _number(convert: Callable[[str], float], allowed: Callable[[float], bool], r
 
 NON_NEGATIVE_INT = _number(int, lambda v: v >= 0, "an integer >= 0")
 POSITIVE_INT = _number(int, lambda v: v >= 1, "an integer >= 1")
+AT_LEAST_TWO = _number(int, lambda v: v >= 2, "an integer >= 2")
 ALPHA = _number(float, lambda v: 0 < v <= 1, "in (0, 1]")
 HALF_LIFE = _number(float, lambda v: v > 0, "> 0 (inf allowed)")
 EPSILON = _number(float, lambda v: 0 <= v <= 1, "in [0, 1]")
@@ -52,6 +54,16 @@ def build_parser() -> argparse.ArgumentParser:
                      help=f"step-size half-life in visits (default {DEFAULT_HALF_LIFE:g})")
     cmd.add_argument("--epsilon", type=EPSILON, help=f"exploration (default {DEFAULT_EPSILON})")
     cmd.set_defaults(handler=cmd_train)
+
+    cmd = commands.add_parser("evaluate", help="score the greedy policy of a checkpoint")
+    cmd.add_argument("file", metavar="FILE", help="checkpoint to evaluate")
+    cmd.set_defaults(handler=cmd_evaluate)
+
+    cmd = commands.add_parser("compare", help="compare the three routes of Lab 07")
+    cmd.add_argument("--fee", type=NON_NEGATIVE_INT, required=True, help="delivery fee")
+    cmd.add_argument("--days", type=POSITIVE_INT, required=True, help="days for Q-learning")
+    cmd.add_argument("--n-seeds", type=AT_LEAST_TWO, required=True, help="seeds 0 .. K-1")
+    cmd.set_defaults(handler=cmd_compare)
     return parser
 
 
@@ -80,6 +92,16 @@ def cmd_train(args: argparse.Namespace) -> None:
     train(run, args.days)
     checkpoint.save(run, args.out)
     print(f"trained {args.days} days ({run.days_trained} in total), saved to {args.out}")
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    """``evaluate``: print one JSON object describing the checkpoint's greedy policy."""
+    print(json.dumps(evaluation.evaluate(checkpoint.load(args.file))))
+
+
+def cmd_compare(args: argparse.Namespace) -> None:
+    """``compare``: print one JSON object with the optimum and one entry per route."""
+    print(json.dumps(evaluation.compare(args.fee, args.days, args.n_seeds)))
 
 
 def main(argv: list[str] | None = None) -> int:
